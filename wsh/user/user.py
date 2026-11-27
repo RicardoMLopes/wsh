@@ -36,6 +36,25 @@ def get_caduser(usuario: str, db: Session = Depends(get_db)):
 
     return {"found": True, "data": dict(result._mapping)}
 
+# =====================================================================
+#               Listar os usuários AE
+# =====================================================================
+@user_rp.get("/listar/users")
+def get_cadusers(db: Session = Depends(get_db)):
+
+    sql = text("""
+        SELECT *
+        FROM caduser
+        WHERE situationregistration <> 'E'
+        ORDER BY users
+    """)
+
+    result = db.execute(sql).fetchall()
+
+    return {
+        "found": len(result) > 0,
+        "data": [dict(row._mapping) for row in result]
+    }
 #======================================================================
 #
 #----------------------------------------------------------------------

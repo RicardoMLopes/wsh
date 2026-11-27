@@ -1,0 +1,292 @@
+{% extends "base.html" %}
+
+{% block title %}Dashboard | A E{% endblock %}
+
+{% block breadcrumb %}
+    Dashboard / Visão geral
+{% endblock %}
+
+{% block extra_css %}
+<link rel="stylesheet" href="{{ url_for('static', path='css/home.css') }}?v=1">
+{% endblock %}
+
+{% block content %}
+
+<div class="dashboard-page">
+
+    <!-- CABEÇALHO -->
+    <div class="dashboard-header">
+        <div>
+            <h1>Dashboard</h1>
+            <p>Visão geral do inventário e acompanhamento das atualizações.</p>
+        </div>
+
+        <div class="dashboard-header-actions">
+            <span class="dashboard-status">
+                <span class="status-indicator"></span>
+                Sistema operacional
+            </span>
+
+            <button type="button" class="btn-atualizar-dashboard" id="btnAtualizarDashboard">
+                <span>↻</span>
+                Atualizar painel
+            </button>
+        </div>
+    </div>
+
+
+    <!-- INDICADORES -->
+    <section class="dashboard-indicadores">
+
+        <div class="dashboard-card indicador-total">
+            <div class="indicador-topo">
+                <div class="indicador-icone">▤</div>
+                <span class="indicador-label">Total de registros</span>
+            </div>
+
+            <div class="indicador-valor" id="totalRegistros">
+                --
+            </div>
+
+            <div class="indicador-descricao">
+                Registros cadastrados no inventário
+            </div>
+        </div>
+
+
+        <div class="dashboard-card indicador-atualizados">
+            <div class="indicador-topo">
+                <div class="indicador-icone">✓</div>
+                <span class="indicador-label">Atualizados</span>
+            </div>
+
+            <div class="indicador-valor" id="totalAtualizados">
+                --
+            </div>
+
+            <div class="indicador-descricao">
+                Registros com atualização realizada
+            </div>
+        </div>
+
+
+        <div class="dashboard-card indicador-pendentes">
+            <div class="indicador-topo">
+                <div class="indicador-icone">◷</div>
+                <span class="indicador-label">Não atualizados</span>
+            </div>
+
+            <div class="indicador-valor" id="totalNaoAtualizados">
+                --
+            </div>
+
+            <div class="indicador-descricao">
+                Registros aguardando atualização
+            </div>
+        </div>
+
+
+        <div class="dashboard-card indicador-data">
+            <div class="indicador-topo">
+                <div class="indicador-icone">▦</div>
+                <span class="indicador-label">Última atualização</span>
+            </div>
+
+            <div class="indicador-valor indicador-valor-data" id="ultimaAtualizacao">
+                --
+            </div>
+
+            <div class="indicador-descricao">
+                Data da última movimentação
+            </div>
+        </div>
+
+    </section>
+
+
+    <!-- GRÁFICOS -->
+    <section class="dashboard-graficos">
+
+        <!-- STATUS DO INVENTÁRIO -->
+        <div class="dashboard-panel">
+            <div class="panel-header">
+                <div>
+                    <h2>Status do inventário</h2>
+                    <p>Distribuição dos registros atualizados</p>
+                </div>
+            </div>
+
+            <div class="grafico-container grafico-rosca-container">
+                <canvas id="graficoStatusInventario"></canvas>
+            </div>
+
+            <div class="grafico-legenda">
+                <div class="legenda-item">
+                    <span class="legenda-cor legenda-atualizados"></span>
+                    <span>Atualizados</span>
+                    <strong id="legendaAtualizados">--</strong>
+                </div>
+
+                <div class="legenda-item">
+                    <span class="legenda-cor legenda-pendentes"></span>
+                    <span>Não atualizados</span>
+                    <strong id="legendaNaoAtualizados">--</strong>
+                </div>
+            </div>
+        </div>
+
+
+        <!-- ATUALIZAÇÕES POR PERÍODO -->
+        <div class="dashboard-panel dashboard-panel-grande">
+            <div class="panel-header">
+                <div>
+                    <h2>Atualizações por período</h2>
+                    <p>Quantidade de registros atualizados diariamente</p>
+                </div>
+
+                <select id="periodoAtualizacoes" class="select-periodo">
+                    <option value="7">Últimos 7 dias</option>
+                    <option value="15">Últimos 15 dias</option>
+                    <option value="30" selected>Últimos 30 dias</option>
+                </select>
+            </div>
+
+            <div class="grafico-container grafico-barras-container">
+                <canvas id="graficoAtualizacoes"></canvas>
+            </div>
+        </div>
+
+    </section>
+
+
+    <!-- ÚLTIMAS ATUALIZAÇÕES -->
+    <section class="dashboard-panel dashboard-ultimas-atualizacoes">
+
+        <div class="panel-header">
+            <div>
+                <h2>Últimas atualizações</h2>
+                <p>Registros modificados recentemente</p>
+            </div>
+
+            <a href="/inventario/resultados" class="link-ver-todos">
+                Ver inventário completo →
+            </a>
+        </div>
+
+        <div class="tabela-dashboard-container">
+
+            <table class="tabela-dashboard">
+                <thead>
+                    <tr>
+                        <th>PN</th>
+                        <th>Position</th>
+                        <th>Description</th>
+                        <th>Contagem 1</th>
+                        <th>Contagem 2</th>
+                        <th>Contagem 3</th>
+                        <th>Última atualização</th>
+                    </tr>
+                </thead>
+
+                <tbody id="listaUltimasAtualizacoes">
+                    <tr>
+                        <td colspan="7" class="dashboard-loading">
+                            Carregando últimas atualizações...
+                        </td>
+                    </tr>
+                </tbody>
+            </table>
+
+        </div>
+
+        <div id="semUltimasAtualizacoes" class="dashboard-vazio" style="display: none;">
+            <div class="vazio-icone">▤</div>
+            <h3>Nenhuma atualização encontrada</h3>
+            <p>Ainda não existem registros atualizados no inventário.</p>
+        </div>
+
+    </section>
+
+
+    <!-- ATALHOS -->
+    <section class="dashboard-atalhos">
+
+        <div class="atalhos-header">
+            <h2>Acesso rápido</h2>
+            <p>Acesse diretamente as principais funcionalidades.</p>
+        </div>
+
+        <div class="atalhos-grid">
+
+            <a href="/inventario/resultados" class="atalho-card">
+                <div class="atalho-icone atalho-icone-consulta">⌕</div>
+
+                <div class="atalho-conteudo">
+                    <h3>Consultar inventário</h3>
+                    <p>Pesquise registros por PN, Position e período.</p>
+                </div>
+
+                <span class="atalho-seta">→</span>
+            </a>
+
+
+            <a href="/inventario/importacao" class="atalho-card">
+                <div class="atalho-icone atalho-icone-importacao">↑</div>
+
+                <div class="atalho-conteudo">
+                    <h3>Importar inventário</h3>
+                    <p>Realize a importação inicial de uma planilha.</p>
+                </div>
+
+                <span class="atalho-seta">→</span>
+            </a>
+
+
+            <a href="/inventario/importacao?aba=atualizacao" class="atalho-card">
+                <div class="atalho-icone atalho-icone-atualizacao">↻</div>
+
+                <div class="atalho-conteudo">
+                    <h3>Atualizar inventário</h3>
+                    <p>Atualize as contagens utilizando uma planilha.</p>
+                </div>
+
+                <span class="atalho-seta">→</span>
+            </a>
+
+
+            <a href="/inventario/importacao?aba=picking" class="atalho-card">
+                <div class="atalho-icone atalho-icone-relatorios">📊</div>
+
+                <div class="atalho-conteudo">
+                    <h3>Atualização por tipo de planilha</h3>
+                    <p>Atualização por tipo de dados do inventário.</p>
+                </div>
+
+                <span class="atalho-seta">→</span>
+            </a>
+
+        </div>
+
+    </section>
+
+
+    <!-- LOADING GERAL -->
+    <div id="dashboardLoading" class="dashboard-loading-overlay" style="display: none;">
+        <div class="dashboard-spinner"></div>
+        <span>Atualizando dashboard...</span>
+    </div>
+
+</div>
+
+{% endblock %}
+
+
+{% block extra_js %}
+
+<!-- Chart.js -->
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+<!-- Dashboard -->
+<script src="{{ url_for('static', path='js/home.js') }}?v=1"></script>
+
+{% endblock %}

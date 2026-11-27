@@ -138,3 +138,64 @@ def exitsqtyprint(id: int):
     finally:
         db.close()
 
+@consult_prod_rp.get("/products/search/{pn}")
+def consultar_produto_pn(
+    pn: str
+):
+    """
+    Consulta um material pelo PN na tabela whsproducts.
+
+    Retorna:
+        PN
+        Description
+        Position
+        PositionAux
+    """
+    db = SessionLocal()
+    codigo_pn = pn.strip()
+
+    if not codigo_pn:
+        return {
+            "status": "error",
+            "message": "Informe o código PN."
+        }
+
+    sql = text("""
+        SELECT
+            PN,
+            Description,
+            Position,
+            PositionAux
+        FROM whsproducts
+        WHERE PN = :pn
+          AND (
+              situationregistration IS NULL
+              OR situationregistration <> 'E'
+          )
+        ORDER BY
+            dateregistration DESC,
+            id DESC
+        LIMIT 1
+    """)
+
+    resultado = db.execute(
+        sql,
+        {"pn": codigo_pn}
+    ).mappings().first()
+
+    if not resultado:
+        return {
+            "status": "not_found",
+            "message": "Material não encontrado."
+        }
+
+    return {
+        "status": "ok",
+        "data": {
+            "pn": resultado["PN"],
+            "description": resultado["Description"] or "",
+            "position": resultado["Position"] or "",
+            "positionAux": resultado["PositionAux"] or ""
+        }
+    }
+

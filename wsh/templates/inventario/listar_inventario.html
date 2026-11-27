@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+
+{% block title %}
+Consulta de Inventário
+{% endblock %}
+
+{% block breadcrumb %}
+Inventário / Consulta de resultados
+{% endblock %}
+
+{% block extra_css %}
+<link rel="stylesheet" href="{{ url_for('static', path='css/inventario_resultados.css') }}?v=2">
+{% endblock %}
+
+{% block content %}
+
+<div class="resultados-page">
+
+    <!-- CABEÇALHO -->
+    <div class="resultados-header">
+        <div>
+            <span class="resultados-label">GESTÃO DE INVENTÁRIO</span>
+            <h1>Consulta de Inventário</h1>
+            <p>
+                Consulte os registros, acompanhe as contagens
+                e verifique as últimas atualizações.
+            </p>
+        </div>
+        <div class="resultados-header-icon">📊</div>
+    </div>
+
+    <!-- INDICADORES -->
+    {% include 'inventario/indicadores.html' %}
+
+    <!--    Filtro do inventario -->
+    {% include 'inventario/filtro.html' %}
+
+    <!--    Tabela do inventario -->
+    {% include 'inventario/tabela_inventario.html' %}
+
+
+
+</div>
+
+{% endblock %}
+
+{% block extra_js %}
+<script src="{{ url_for('static', path='js/inventario_resultados.js') }}?v=5"></script>
+{% endblock %}

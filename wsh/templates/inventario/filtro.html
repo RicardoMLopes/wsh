@@ -1,0 +1,74 @@
+<!-- FILTROS -->
+<section class="resultado-card filtros-card">
+
+    <div class="resultado-card-header">
+        <div>
+            <h2>Filtros de pesquisa</h2>
+            <p>Utilize os campos abaixo para localizar os registros.</p>
+        </div>
+
+        <span class="filtro-icon">🔍</span>
+    </div>
+
+    <div class="filtros-grid">
+
+        <div class="filtro-campo">
+            <label for="filtroPN">PN</label>
+            <input
+                type="text"
+                id="filtroPN"
+                placeholder="Digite o número do PN"
+                autocomplete="off"
+            >
+        </div>
+
+        <div class="filtro-campo">
+            <label for="filtroPosition">Position</label>
+            <input
+                type="text"
+                id="filtroPosition"
+                placeholder="Digite a posição"
+                autocomplete="off"
+            >
+        </div>
+
+        <div class="filtro-campo">
+            <label for="dataInicio">Data Inicial </label>
+            <input type="date" id="dataInicio">
+        </div>
+
+        <div class="filtro-campo">
+            <label for="dataFim">Data Final </label>
+            <input type="date" id="dataFim">
+        </div>
+
+    </div>
+
+    <div class="filtros-acoes">
+
+        <div class="filtros-acoes-esquerda">
+
+            <button type="button" id="btnPesquisar" class="btn-pesquisar">
+                <span>🔍</span>
+                Pesquisar
+            </button>
+
+            <button type="button" id="btnLimpar" class="btn-limpar">
+                <span>↻</span>
+                Limpar filtros
+            </button>
+
+        </div>
+
+        <div class="filtros-acoes-direita">
+
+            <button type="button" id="btnExportar" class="btn-exportar">
+                <span>📥</span>
+                Exportar Excel
+            </button>
+
+        </div>
+
+    </div>
+
+</section>

@@ -1,0 +1,131 @@
+<!-- TABELA -->
+<section class="resultado-card tabela-card">
+
+    <div class="resultado-card-header tabela-header">
+
+        <div>
+            <h2>Registros do inventário</h2>
+            <p id="textoResultados">Carregando registros...</p>
+        </div>
+
+        <div class="seletor-limite">
+            <label for="limiteRegistros">Exibir</label>
+
+            <select id="limiteRegistros">
+                <option value="10">10</option>
+                <option value="20">20</option>
+                <option value="30">30</option>
+                <option value="40">40</option>
+                <option value="50">50</option>
+                <option value="100">100</option>
+            </select>
+
+            <span>registros</span>
+        </div>
+
+    </div>
+
+    <!-- LOADING -->
+    <div id="loadingResultados" class="loading-resultados">
+        <div class="spinner-resultados"></div>
+        <p>Consultando inventário...</p>
+    </div>
+
+    <!-- TABELA COM SCROLL HORIZONTAL -->
+    <div class="tabela-scroll" id="containerTabela" hidden>
+
+        <table class="tabela-resultados">
+
+            <thead>
+                <tr>
+                    <th>ID</th>
+                    <th>PN</th>
+                    <th>Position</th>
+                    <th>Position Aux</th>
+                    <th>Description</th>
+
+                    <th>Valor Unitário</th>
+                    <th>Valor Total Antes Inventário</th>
+
+                    <th>Saldo Anterior</th>
+                    <th>Frozen</th>
+
+                    <th>Contagem 1</th>
+                    <th>Delta 1</th>
+
+                    <th>Just Fiscal sem GRN 1</th>
+                    <th>Just Retira</th>
+                    <th>Just Emergencial</th>
+                    <th>Sobrante Reclamação Cliente</th>
+
+                    <th>Delta 2</th>
+                    <th>Divergência Valor Unitário</th>
+                    <th>Contagem 2</th>
+
+                    <th>Comparativo 1 x 2</th>
+
+                    <th>Contagem 3</th>
+                    <th>Comparativo 1 x 2 x 3</th>
+
+                    <th>Delta Final</th>
+                    <th>Valor Ajuste</th>
+
+                    <th>Item Group</th>
+                    <th>Negócio</th>
+
+                    <th>Data de Criação</th>
+                    <th>Última Atualização</th>
+                </tr>
+            </thead>
+
+            <tbody id="listaResultados"></tbody>
+
+        </table>
+
+    </div>
+
+    <!-- SEM RESULTADOS -->
+    <div id="semResultados" class="sem-resultados" hidden>
+
+        <div>📭</div>
+
+        <h3>Nenhum registro encontrado</h3>
+
+        <p>
+            Não encontramos registros com os filtros informados.
+        </p>
+
+    </div>
+
+    <!-- PAGINAÇÃO -->
+    <div class="paginacao-container" id="paginacaoContainer" hidden>
+
+        <div class="paginacao-info" id="informacaoPaginacao">
+            Página 1 de 1
+        </div>
+
+        <div class="paginacao-botoes">
+
+            <button type="button" id="btnPrimeira" title="Primeira página">
+                «
+            </button>
+
+            <button type="button" id="btnAnterior">
+                Anterior
+            </button>
+
+            <span id="paginaAtual" class="pagina-atual">1</span>
+
+            <button type="button" id="btnProxima">
+                Próxima
+            </button>
+
+            <button type="button" id="btnUltima" title="Última página">
+                »
+            </button>
+
+        </div>
+
+    </div>
+
+</section>

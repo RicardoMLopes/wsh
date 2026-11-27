@@ -5,10 +5,10 @@ from typing import Optional
 from typing import List
 from connection.db_connection import SessionLocal
 from sqlalchemy.orm import Session
-from datetime import datetime
-import logging, time
+from datetime import datetime, date
+import logging, time, traceback, re
+from decimal import Decimal
 from sqlalchemy import text
-from datetime import date
 
 moviment_rp = APIRouter()
 
@@ -774,166 +774,243 @@ class MovimentoPutaway(BaseModel):
 def movimento_putaway(mov: MovimentoPutaway, db: Session = Depends(get_db)):
     """
     Rota mov. putaway traduzida do Delphi.
-    - Mantém comportamento do Delphi (calculo etiquetas, acumulo User_Id no registro principal)
-    - Usa autoincrement (cursor.lastrowid) para INSERT principal
-    - Grava LOG sempre (após UPDATE ou INSERT)
-    - whsproductsputawaylog.User_Id recebe apenas usuario atual (numérico)
+
+    - Mantém comportamento do Delphi (cálculo de etiquetas e acúmulo de User_Id).
+    - Usa autoincrement para INSERT principal.
+    - Grava LOG após UPDATE ou INSERT.
+    - Permite lançamentos repetidos do mesmo PN.
+    - Calcula totalizador da nota após cada lançamento.
+    - Considera a nota identificada por Reference + Waybill.
     """
-    logger.info(">>> [INICIO] movimento_putaway (rotina completa estilo Delphi)")
+
+    logger.info(">>> [INICIO] movimento_putaway")
     logger.info(f"[REQUEST] Dados recebidos: {mov.dict()}")
 
-    # conexão crua (pymysql expected)
     conn = db.connection().connection
     cursor = conn.cursor()
 
     try:
-        # 🔒 Inicia transação
+        # =========================================================
+        # INICIAR TRANSAÇÃO
+        # =========================================================
         conn.begin()
 
-        # ----------------------------
-        # Normaliza entrada
-        # ----------------------------
+        # =========================================================
+        # NORMALIZAR ENTRADA
+        # =========================================================
         tx_codigo_id = int(mov.id or 0)
         quant_revisada_val = float(mov.quantidade_revisada or 0.0)
         volume_val = int(mov.volume or 0)
-        usuario_token = (mov.usuario_id or '').strip()   # ex: '19'
-        operador_id = (mov.operador_id or '').strip()    # ex: '22'
 
-        logger.info(f"[STEP] Normalizando valores de entrada")
-        logger.info(f"[DATA] ID={tx_codigo_id} QtdRevisada={quant_revisada_val} Vol={volume_val} Usuario={usuario_token}")
+        usuario_token = (mov.usuario_id or '').strip()
+        operador_id = int(mov.operador_id or 0)
 
-        # Variáveis Delphi-style
+        reference = (mov.reference or '').strip()
+        waybill = (mov.waybill or '').strip()
+        pn = (mov.pn or '').strip()
+        descricao = (mov.descricao or '').strip()
+
+        logger.info(
+            f"[DATA] ID={tx_codigo_id} "
+            f"QtdRevisada={quant_revisada_val} "
+            f"Vol={volume_val} "
+            f"Usuario={usuario_token} "
+            f"Reference={reference} "
+            f"Waybill={waybill} "
+            f"PN={pn}"
+        )
+
+        # =========================================================
+        # VARIÁVEIS DE CONTROLE
+        # =========================================================
         TipoEtiqueta = 'N'
+
         StandardQty = 0.0
         LPSQty = 0.0
         UndeclaredSQty = 0.0
+
         MultiplaEtiqueta = False
         MaxVolume = volume_val
         GravaIniProcesso = False
 
         IdUser_new = usuario_token + "," if usuario_token else ""
 
-        # ----------------------------
-        # SELECT inicial (equivalente Delphi) COM LOCK
-        # ----------------------------
-        logger.info("[SQL] Executando SELECT inicial estilo Delphi")
+        # =========================================================
+        # SELECT INICIAL
+        # =========================================================
         select_sql = """
             SELECT
-              MAX(User_Id) AS User,
-              SUM(COALESCE(RevisedQty,0)) AS QtyLanc,
-              SUM(COALESCE(Qty,0)) AS QtyProc,
-              MIN(DateProcessStart) AS DtProc,
-              SUM(COALESCE(RevisedVolume,0)) AS Volume
+                MAX(User_Id) AS User,
+                SUM(COALESCE(RevisedQty, 0)) AS QtyLanc,
+                SUM(COALESCE(Qty, 0)) AS QtyProc,
+                MIN(DateProcessStart) AS DtProc,
+                SUM(COALESCE(RevisedVolume, 0)) AS Volume
             FROM whsproductsputaway
             WHERE ID = %s
               AND Reference = %s
               AND Waybill = %s
               AND PN = %s
-              AND COALESCE(situationregistration,'') <> 'E'
+              AND COALESCE(situationregistration, '') <> 'E'
             FOR UPDATE
         """
-        cursor.execute(select_sql, (tx_codigo_id, mov.reference, mov.waybill, mov.pn))
+
+        cursor.execute(
+            select_sql,
+            (
+                tx_codigo_id,
+                reference,
+                waybill,
+                pn
+            )
+        )
+
         row = cursor.fetchone()
+
         logger.info(f"[SQL-RESULT] Resultado SELECT: {row}")
 
-        # ----------------------------
-        # Se registro existe: UPDATE
-        # ----------------------------
+        # =========================================================
+        # UPDATE: REGISTRO EXISTENTE
+        # =========================================================
         if row and tx_codigo_id != 0:
-            logger.info("[FLOW] Fluxo UPDATE → registro existente encontrado")
+
+            logger.info("[FLOW] UPDATE - registro existente")
+
             IdUser_db = row[0] or ''
             QtdBanco = float(row[1] or 0.0)
             QtdProcesso = float(row[2] or 0.0)
             DtProc = row[3]
             VolumeDB = int(row[4] or 0)
 
-            logger.info(f"[DATA] Banco={QtdBanco} Processo={QtdProcesso} DtProc={DtProc} VolumeDB={VolumeDB}")
+            DifQtd = (
+                    QtdBanco
+                    + quant_revisada_val
+                    - QtdProcesso
+            )
 
-            DifQtd = QtdBanco + quant_revisada_val - QtdProcesso
-            logger.info(f"[DATA] DifQtd calculado: {DifQtd}")
-
-            GravaIniProcesso = (DtProc is None)
-            if GravaIniProcesso:
-                logger.info("[FLOW] GravaIniProcesso = TRUE → será gravado DateProcessStart (UPDATE)")
+            GravaIniProcesso = DtProc is None
 
             if VolumeDB > MaxVolume:
                 MaxVolume = VolumeDB
 
+            # -----------------------------------------------------
+            # DEFINIR TIPO DE ETIQUETA
+            # -----------------------------------------------------
             if QtdProcesso <= 0:
+
                 UndeclaredSQty = quant_revisada_val
                 TipoEtiqueta = 'F'
-                logger.info("[FLOW] TipoEtiqueta=F (Undeclared)")
+
             else:
+
                 if DifQtd <= 0:
+
                     StandardQty = quant_revisada_val
                     TipoEtiqueta = 'N'
-                    logger.info("[FLOW] TipoEtiqueta=N (Standard)")
+
                 else:
+
                     if DifQtd >= quant_revisada_val:
+
                         LPSQty = DifQtd
                         TipoEtiqueta = 'L'
-                        logger.info("[FLOW] TipoEtiqueta=L (LPS)")
+
                     else:
+
                         LPSQty = DifQtd
-                        StandardQty = quant_revisada_val - DifQtd
+
+                        StandardQty = (
+                                quant_revisada_val - DifQtd
+                        )
+
                         MultiplaEtiqueta = True
-                        logger.info("[FLOW] TipoEtiqueta=N+L (Múltiplas etiquetas)")
 
-            logger.info(f"[DATA] Standard={StandardQty} LPS={LPSQty} Undeclared={UndeclaredSQty} Multiple={MultiplaEtiqueta}")
+            logger.info(
+                f"[DATA] Standard={StandardQty} "
+                f"LPS={LPSQty} "
+                f"Undeclared={UndeclaredSQty} "
+                f"Multiple={MultiplaEtiqueta}"
+            )
 
+            # -----------------------------------------------------
+            # ACUMULAR USUÁRIO
+            # -----------------------------------------------------
             token_user = usuario_token + ","
-            if usuario_token and (token_user not in IdUser_db):
+
+            if usuario_token and token_user not in IdUser_db:
+
                 if IdUser_db.endswith(','):
                     base = IdUser_db[:-1]
                 else:
                     base = IdUser_db
+
                 if base.strip() in ('', '0'):
                     IdUser_new = f"{usuario_token},"
                 else:
                     IdUser_new = f"{base},{usuario_token},"
+
             else:
                 IdUser_new = IdUser_db
 
-            logger.info(f"[DATA] User_Id final (UPDATE): {IdUser_new}")
+            # -----------------------------------------------------
+            # MONTAR UPDATE
+            # -----------------------------------------------------
+            update_parts = [
+                "Print = 'F'",
+                "typeprint = 'N'",
+                "RevisedQty = COALESCE(RevisedQty, 0) + %s",
+                "User_Id = %s"
+            ]
 
-            update_parts = []
-            update_params = []
-
-            update_parts.append("Print='F'")
-            update_parts.append("typeprint='N'")
-            update_parts.append("RevisedQty = COALESCE(RevisedQty,0) + %s")
-            update_params.append(quant_revisada_val)
-            update_parts.append("User_Id = %s")
-            update_params.append(IdUser_new)
+            update_params = [
+                quant_revisada_val,
+                IdUser_new
+            ]
 
             if GravaIniProcesso:
-                update_parts.append("DateProcessStart=CURRENT_TIMESTAMP")
+                update_parts.append(
+                    "DateProcessStart = CURRENT_TIMESTAMP"
+                )
 
-            update_parts.append("StandardQty = COALESCE(StandardQty,0) + %s")
-            update_params.append(StandardQty)
-            update_parts.append("LPSQty = COALESCE(LPSQty,0) + %s")
-            update_params.append(LPSQty)
-            update_parts.append("UndeclaredSQty = COALESCE(UndeclaredSQty,0) + %s")
-            update_params.append(UndeclaredSQty)
+            update_parts.extend([
+                "StandardQty = COALESCE(StandardQty, 0) + %s",
+                "LPSQty = COALESCE(LPSQty, 0) + %s",
+                "UndeclaredSQty = COALESCE(UndeclaredSQty, 0) + %s"
+            ])
 
-            # if mov.avaria:
-            #     update_parts.append("breakdownQty = COALESCE(breakdownQty,0) + %s")
-            #     update_params.append(quant_revisada_val)
+            update_params.extend([
+                StandardQty,
+                LPSQty,
+                UndeclaredSQty
+            ])
 
+            # -----------------------------------------------------
+            # AVARIA
+            # -----------------------------------------------------
             if mov.avaria:
-                update_parts.append("breakdownQty = COALESCE(breakdownQty,0) + %s")
-                update_params.append(quant_revisada_val)
-                update_parts.append("typeprint='A'")
+                update_parts.append(
+                    "breakdownQty = COALESCE(breakdownQty, 0) + %s"
+                )
 
+                update_params.append(
+                    quant_revisada_val
+                )
 
+                update_parts.append(
+                    "typeprint = 'A'"
+                )
+
+            # -----------------------------------------------------
+            # DEMAIS CAMPOS
+            # -----------------------------------------------------
             update_parts.extend([
                 "RevisedVolume = %s",
                 "Description = %s",
                 "Position = %s",
                 "siccode = %s",
-                "situationregistration='A'",
-                "dateregistration=CURRENT_TIMESTAMP"
+                "situationregistration = 'A'",
+                "dateregistration = CURRENT_TIMESTAMP"
             ])
+
             update_params.extend([
                 MaxVolume,
                 mov.descricao,
@@ -942,85 +1019,155 @@ def movimento_putaway(mov: MovimentoPutaway, db: Session = Depends(get_db)):
             ])
 
             update_sql = (
-                "UPDATE whsproductsputaway SET " +
-                ", ".join(update_parts) +
-                " WHERE ID=%s AND Reference=%s AND Waybill=%s AND PN=%s"
+                    "UPDATE whsproductsputaway SET "
+                    + ", ".join(update_parts)
+                    + """
+                    WHERE ID = %s
+                      AND Reference = %s
+                      AND Waybill = %s
+                      AND PN = %s
+                """
             )
-            update_params.extend([tx_codigo_id, mov.reference.strip(), mov.waybill, mov.pn])
+
+            update_params.extend([
+                tx_codigo_id,
+                reference,
+                waybill,
+                pn
+            ])
 
             logger.debug(f"[SQL-UPDATE] {update_sql}")
             logger.debug(f"[SQL-PARAMS] {update_params}")
 
-            cursor.execute(update_sql, tuple(update_params))
-            # ❌ commit removido aqui — commit único no final
+            cursor.execute(
+                update_sql,
+                tuple(update_params)
+            )
 
             mov.id = tx_codigo_id
 
-        # ----------------------------
-        # INSERT (registro novo)
-        # ----------------------------
+        # =========================================================
+        # INSERT: NOVO REGISTRO
+        # =========================================================
         else:
-            logger.info("[FLOW] Fluxo INSERT → nenhum registro encontrado (novo)")
-            TipoEtiqueta = "F"
+
+            logger.info("[FLOW] INSERT - novo registro")
+
+            TipoEtiqueta = 'F'
             UndeclaredSQty = quant_revisada_val
 
-            if IdUser_new == "":
-                IdUser_new = usuario_token + "," if usuario_token else ""
+            if not IdUser_new:
+                IdUser_new = (
+                    usuario_token + ","
+                    if usuario_token
+                    else ""
+                )
 
-            breakdown_val = quant_revisada_val if mov.avaria else 0.0
+            breakdown_val = (
+                quant_revisada_val
+                if mov.avaria
+                else 0.0
+            )
 
             insert_sql = """
                 INSERT INTO whsproductsputaway
-                (PN, Description, Position, Qty, datecreate, operator_id,
-                 Print, typeprint, RevisedQty, User_Id,
-                 StandardQty, LPSQty, UndeclaredSQty, breakdownQty,
-                 RevisedVolume, Reference, Waybill, DateProcessStart,
-                 situationregistration, dateregistration)
+                (
+                    PN,
+                    Description,
+                    Position,
+                    Qty,
+                    datecreate,
+                    operator_id,
+                    Print,
+                    typeprint,
+                    RevisedQty,
+                    User_Id,
+                    StandardQty,
+                    LPSQty,
+                    UndeclaredSQty,
+                    breakdownQty,
+                    RevisedVolume,
+                    Reference,
+                    Waybill,
+                    DateProcessStart,
+                    situationregistration,
+                    dateregistration
+                )
                 VALUES
-                (%s,%s,%s,0,CURRENT_TIMESTAMP,%s,
-                 'F','F',%s,%s,
-                 %s,%s,%s,%s,
-                 %s,%s,%s,CURRENT_TIMESTAMP,
-                 'I',CURRENT_TIMESTAMP)
+                (
+                    %s,
+                    %s,
+                    %s,
+                    0,
+                    CURRENT_TIMESTAMP,
+                    %s,
+                    'F',
+                    %s,
+                    %s,
+                    %s,
+                    %s,
+                    %s,
+                    %s,
+                    %s,
+                    %s,
+                    %s,
+                    %s,
+                    CURRENT_TIMESTAMP,
+                    'I',
+                    CURRENT_TIMESTAMP
+                )
             """
 
-            logger.debug(f"[SQL-INSERT] {insert_sql}")
-            logger.debug(f"[SQL-PARAMS] {mov.dict()}")
+            typeprint_insert = (
+                'A'
+                if mov.avaria
+                else 'F'
+            )
 
-            cursor.execute(insert_sql, (
-                mov.pn,
-                mov.descricao,
-                mov.posicao,
-                operador_id,
-                quant_revisada_val,
-                IdUser_new,
-                StandardQty,
-                LPSQty,
-                UndeclaredSQty,
-                breakdown_val,
-                MaxVolume,
-                mov.reference.strip(),  # remove espaços antes de inserir
-                mov.waybill.strip()  # remove espaços antes de inserir
-            ))
+            cursor.execute(
+                insert_sql,
+                (
+                    pn,
+                    descricao,
+                    mov.posicao,
+                    operador_id,
+                    typeprint_insert,
+                    quant_revisada_val,
+                    IdUser_new,
+                    StandardQty,
+                    LPSQty,
+                    UndeclaredSQty,
+                    breakdown_val,
+                    MaxVolume,
+                    reference,
+                    waybill
+                )
+            )
 
             mov.id = cursor.lastrowid
 
-        # ----------------------------
-        # GRAVAR LOG — SEMPRE
-        # ----------------------------
-        logger.info("[FLOW] Gravando LOG (sempre executado após UPDATE/INSERT)")
+        # =========================================================
+        # GRAVAR LOG
+        # =========================================================
+        logger.info("[FLOW] Gravando LOG")
 
         I = 1 if MultiplaEtiqueta else 0
         F = 2 if MultiplaEtiqueta else 0
 
         for cont in range(I, F + 1):
+
             if cont == 0:
+
                 typeprint_val = TipoEtiqueta
                 revisedqty_for_log = quant_revisada_val
+
             elif cont == 1:
+
                 typeprint_val = "N"
                 revisedqty_for_log = StandardQty
+
             else:
+
                 typeprint_val = "L"
                 revisedqty_for_log = LPSQty
 
@@ -1028,70 +1175,525 @@ def movimento_putaway(mov: MovimentoPutaway, db: Session = Depends(get_db)):
                 typeprint_val = "A"
 
             user_id_log = None
+
             if usuario_token:
                 try:
                     user_id_log = int(usuario_token)
-                except:
+                except (ValueError, TypeError):
                     user_id_log = usuario_token
-
-
 
             insert_log_sql = """
                 INSERT INTO whsproductsputawaylog
-                (Id_whsprod, Reference, Waybill, PN, Description, Position, siccode,
-                 Qty, operator_id, datecreate, Print, typeprint, User_Id,
-                 RevisedQty, breakdownQty, RevisedVolume, releasedQty,
-                 situationregistration, dateregistration)
+                (
+                    Id_whsprod,
+                    Reference,
+                    Waybill,
+                    PN,
+                    Description,
+                    Position,
+                    siccode,
+                    Qty,
+                    operator_id,
+                    datecreate,
+                    Print,
+                    typeprint,
+                    User_Id,
+                    RevisedQty,
+                    breakdownQty,
+                    RevisedVolume,
+                    releasedQty,
+                    situationregistration,
+                    dateregistration
+                )
                 VALUES
-                (%s,%s,%s,%s,%s,%s,%s,
-                 %s,%s,CURRENT_TIMESTAMP,'F',%s,%s,
-                 %s,%s,%s,%s,'I',CURRENT_TIMESTAMP)
+                (
+                    %s,
+                    %s,
+                    %s,
+                    %s,
+                    %s,
+                    %s,
+                    %s,
+                    %s,
+                    %s,
+                    CURRENT_TIMESTAMP,
+                    'F',
+                    %s,
+                    %s,
+                    %s,
+                    %s,
+                    %s,
+                    %s,
+                    'I',
+                    CURRENT_TIMESTAMP
+                )
             """
 
-            logger.debug(f"[SQL-INSERT-LOG] {insert_log_sql}")
-            logger.debug(f"[SQL-PARAMS] cont={cont}")
+            cursor.execute(
+                insert_log_sql,
+                (
+                    mov.id,
+                    reference,
+                    waybill,
+                    pn,
+                    descricao,
+                    mov.posicao,
+                    mov.classe,
+                    quant_revisada_val,
+                    operador_id,
+                    typeprint_val,
+                    user_id_log,
+                    revisedqty_for_log,
+                    quant_revisada_val if mov.avaria else 0.0,
+                    MaxVolume,
+                    quant_revisada_val
+                )
+            )
 
-            cursor.execute(insert_log_sql, (
-                mov.id,
-                mov.reference.strip(),  # remove espaços extras
-                mov.waybill.strip(),
-                mov.pn.strip(),
-                mov.descricao.strip(),
-                mov.posicao,
-                mov.classe,
-                quant_revisada_val,
-                operador_id,
-                typeprint_val,
-                user_id_log,
-                revisedqty_for_log,
-                quant_revisada_val if mov.avaria else 0.0,
-                MaxVolume,
-                quant_revisada_val
-            ))
+        # =========================================================
+        # TOTALIZADOR DA NOTA
+        # =========================================================
+        logger.info(
+            "[FLOW] Calculando totalizador da nota"
+        )
 
-        # ✅ COMMIT ÚNICO NO FINAL
+        totalizador_sql = """
+            SELECT
+                COUNT(DISTINCT PN) AS TotalItens,
+                COUNT(*) AS TotalRegistros,
+                COALESCE(SUM(COALESCE(Qty, 0)), 0)
+                    AS QuantidadeTotal,
+                COALESCE(SUM(COALESCE(RevisedQty, 0)), 0)
+                    AS QuantidadeRevisada,
+                COALESCE(SUM(COALESCE(StandardQty, 0)), 0)
+                    AS StandardQty,
+                COALESCE(SUM(COALESCE(LPSQty, 0)), 0)
+                    AS LPSQty,
+                COALESCE(SUM(COALESCE(UndeclaredSQty, 0)), 0)
+                    AS UndeclaredSQty,
+                COALESCE(SUM(COALESCE(BreakdownQty, 0)), 0)
+                    AS BreakdownQty,
+                COALESCE(SUM(COALESCE(RevisedVolume, 0)), 0)
+                    AS TotalVolumes,
+                COALESCE(
+                    SUM(
+                        CASE
+                            WHEN Qty > RevisedQty THEN Qty - RevisedQty
+                            ELSE 0
+                        END
+                    ),
+                    0
+                ) AS TotalFaltante
+
+            FROM whsproductsputaway
+            WHERE Reference = %s
+              AND Waybill = %s
+              AND COALESCE(situationregistration, '') <> 'E'
+        """
+
+        cursor.execute(
+            totalizador_sql,
+            (
+                reference,
+                waybill
+            )
+        )
+
+        totalizador = cursor.fetchone()
+
+        totais_nota = {
+            "total_itens": int(totalizador[0] or 0),
+            "total_registros": int(totalizador[1] or 0),
+            "quantidade_total": float(totalizador[2] or 0),
+            "quantidade_revisada": float(totalizador[3] or 0),
+            "standardqty": float(totalizador[4] or 0),
+            "lpsqty": float(totalizador[5] or 0),
+            "undeclaredsqty": float(totalizador[6] or 0),
+            "breakdownqty": float(totalizador[7] or 0),
+            "total_volumes": float(totalizador[8] or 0),
+            "toal_faltante": float(totalizador[9] or 0),
+        }
+
+        logger.info(
+            f"[TOTALIZADOR] Reference={reference} "
+            f"Waybill={waybill} "
+            f"Totais={totais_nota}"
+        )
+
+        # =========================================================
+        # COMMIT ÚNICO
+        # =========================================================
         conn.commit()
-        logger.info(">>> [SUCESSO] movimento_putaway finalizado com sucesso")
-        return {"status": "ok", "id": mov.id}
+
+        logger.info(
+            ">>> [SUCESSO] movimento_putaway finalizado"
+        )
+
+        # =========================================================
+        # RETORNO
+        # =========================================================
+        return {
+            "status": "ok",
+            "id": mov.id,
+            "reference": reference,
+            "waybill": waybill,
+            "totalizador": totais_nota
+        }
 
     except Exception as e:
-        logger.exception("[ERRO] Exceção geral na rotina movimento_putaway")
+
+        logger.exception(
+            "[ERRO] Exceção na rotina movimento_putaway"
+        )
+
         try:
             conn.rollback()
-        except:
+        except Exception:
             pass
-        raise HTTPException(status_code=500, detail=str(e))
+
+        raise HTTPException(
+            status_code=500,
+            detail=str(e)
+        )
 
     finally:
-        logger.info("[FINALIZAÇÃO] Fechando cursor/conexão")
+
+        logger.info(
+            "[FINALIZAÇÃO] Fechando cursor/conexão"
+        )
+
         try:
             cursor.close()
-        except:
+        except Exception:
             pass
+
         try:
             conn.close()
-        except:
+        except Exception:
             pass
+
+# @moviment_rp.post("/movimento/putaway")
+# def movimento_putaway(mov: MovimentoPutaway, db: Session = Depends(get_db)):
+#     """
+#     Rota mov. putaway traduzida do Delphi.
+#     - Mantém comportamento do Delphi (calculo etiquetas, acumulo User_Id no registro principal)
+#     - Usa autoincrement (cursor.lastrowid) para INSERT principal
+#     - Grava LOG sempre (após UPDATE ou INSERT)
+#     - whsproductsputawaylog.User_Id recebe apenas usuario atual (numérico)
+#     """
+#     logger.info(">>> [INICIO] movimento_putaway (rotina completa estilo Delphi)")
+#     logger.info(f"[REQUEST] Dados recebidos: {mov.dict()}")
+#
+#     # conexão crua (pymysql expected)
+#     conn = db.connection().connection
+#     cursor = conn.cursor()
+#
+#     try:
+#         # 🔒 Inicia transação
+#         conn.begin()
+#
+#         # ----------------------------
+#         # Normaliza entrada
+#         # ----------------------------
+#         tx_codigo_id = int(mov.id or 0)
+#         quant_revisada_val = float(mov.quantidade_revisada or 0.0)
+#         volume_val = int(mov.volume or 0)
+#         usuario_token = (mov.usuario_id or '').strip()   # ex: '19'
+#         operador_id = (mov.operador_id or '').strip()    # ex: '22'
+#
+#         logger.info(f"[STEP] Normalizando valores de entrada")
+#         logger.info(f"[DATA] ID={tx_codigo_id} QtdRevisada={quant_revisada_val} Vol={volume_val} Usuario={usuario_token}")
+#
+#         # Variáveis Delphi-style
+#         TipoEtiqueta = 'N'
+#         StandardQty = 0.0
+#         LPSQty = 0.0
+#         UndeclaredSQty = 0.0
+#         MultiplaEtiqueta = False
+#         MaxVolume = volume_val
+#         GravaIniProcesso = False
+#
+#         IdUser_new = usuario_token + "," if usuario_token else ""
+#
+#         # ----------------------------
+#         # SELECT inicial (equivalente Delphi) COM LOCK
+#         # ----------------------------
+#         logger.info("[SQL] Executando SELECT inicial estilo Delphi")
+#         select_sql = """
+#             SELECT
+#               MAX(User_Id) AS User,
+#               SUM(COALESCE(RevisedQty,0)) AS QtyLanc,
+#               SUM(COALESCE(Qty,0)) AS QtyProc,
+#               MIN(DateProcessStart) AS DtProc,
+#               SUM(COALESCE(RevisedVolume,0)) AS Volume
+#             FROM whsproductsputaway
+#             WHERE ID = %s
+#               AND Reference = %s
+#               AND Waybill = %s
+#               AND PN = %s
+#               AND COALESCE(situationregistration,'') <> 'E'
+#             FOR UPDATE
+#         """
+#         cursor.execute(select_sql, (tx_codigo_id, mov.reference, mov.waybill, mov.pn))
+#         row = cursor.fetchone()
+#         logger.info(f"[SQL-RESULT] Resultado SELECT: {row}")
+#
+#         # ----------------------------
+#         # Se registro existe: UPDATE
+#         # ----------------------------
+#         if row and tx_codigo_id != 0:
+#             logger.info("[FLOW] Fluxo UPDATE → registro existente encontrado")
+#             IdUser_db = row[0] or ''
+#             QtdBanco = float(row[1] or 0.0)
+#             QtdProcesso = float(row[2] or 0.0)
+#             DtProc = row[3]
+#             VolumeDB = int(row[4] or 0)
+#
+#             logger.info(f"[DATA] Banco={QtdBanco} Processo={QtdProcesso} DtProc={DtProc} VolumeDB={VolumeDB}")
+#
+#             DifQtd = QtdBanco + quant_revisada_val - QtdProcesso
+#             logger.info(f"[DATA] DifQtd calculado: {DifQtd}")
+#
+#             GravaIniProcesso = (DtProc is None)
+#             if GravaIniProcesso:
+#                 logger.info("[FLOW] GravaIniProcesso = TRUE → será gravado DateProcessStart (UPDATE)")
+#
+#             if VolumeDB > MaxVolume:
+#                 MaxVolume = VolumeDB
+#
+#             if QtdProcesso <= 0:
+#                 UndeclaredSQty = quant_revisada_val
+#                 TipoEtiqueta = 'F'
+#                 logger.info("[FLOW] TipoEtiqueta=F (Undeclared)")
+#             else:
+#                 if DifQtd <= 0:
+#                     StandardQty = quant_revisada_val
+#                     TipoEtiqueta = 'N'
+#                     logger.info("[FLOW] TipoEtiqueta=N (Standard)")
+#                 else:
+#                     if DifQtd >= quant_revisada_val:
+#                         LPSQty = DifQtd
+#                         TipoEtiqueta = 'L'
+#                         logger.info("[FLOW] TipoEtiqueta=L (LPS)")
+#                     else:
+#                         LPSQty = DifQtd
+#                         StandardQty = quant_revisada_val - DifQtd
+#                         MultiplaEtiqueta = True
+#                         logger.info("[FLOW] TipoEtiqueta=N+L (Múltiplas etiquetas)")
+#
+#             logger.info(f"[DATA] Standard={StandardQty} LPS={LPSQty} Undeclared={UndeclaredSQty} Multiple={MultiplaEtiqueta}")
+#
+#             token_user = usuario_token + ","
+#             if usuario_token and (token_user not in IdUser_db):
+#                 if IdUser_db.endswith(','):
+#                     base = IdUser_db[:-1]
+#                 else:
+#                     base = IdUser_db
+#                 if base.strip() in ('', '0'):
+#                     IdUser_new = f"{usuario_token},"
+#                 else:
+#                     IdUser_new = f"{base},{usuario_token},"
+#             else:
+#                 IdUser_new = IdUser_db
+#
+#             logger.info(f"[DATA] User_Id final (UPDATE): {IdUser_new}")
+#
+#             update_parts = []
+#             update_params = []
+#
+#             update_parts.append("Print='F'")
+#             update_parts.append("typeprint='N'")
+#             update_parts.append("RevisedQty = COALESCE(RevisedQty,0) + %s")
+#             update_params.append(quant_revisada_val)
+#             update_parts.append("User_Id = %s")
+#             update_params.append(IdUser_new)
+#
+#             if GravaIniProcesso:
+#                 update_parts.append("DateProcessStart=CURRENT_TIMESTAMP")
+#
+#             update_parts.append("StandardQty = COALESCE(StandardQty,0) + %s")
+#             update_params.append(StandardQty)
+#             update_parts.append("LPSQty = COALESCE(LPSQty,0) + %s")
+#             update_params.append(LPSQty)
+#             update_parts.append("UndeclaredSQty = COALESCE(UndeclaredSQty,0) + %s")
+#             update_params.append(UndeclaredSQty)
+#
+#             # if mov.avaria:
+#             #     update_parts.append("breakdownQty = COALESCE(breakdownQty,0) + %s")
+#             #     update_params.append(quant_revisada_val)
+#
+#             if mov.avaria:
+#                 update_parts.append("breakdownQty = COALESCE(breakdownQty,0) + %s")
+#                 update_params.append(quant_revisada_val)
+#                 update_parts.append("typeprint='A'")
+#
+#
+#             update_parts.extend([
+#                 "RevisedVolume = %s",
+#                 "Description = %s",
+#                 "Position = %s",
+#                 "siccode = %s",
+#                 "situationregistration='A'",
+#                 "dateregistration=CURRENT_TIMESTAMP"
+#             ])
+#             update_params.extend([
+#                 MaxVolume,
+#                 mov.descricao,
+#                 mov.posicao,
+#                 mov.classe
+#             ])
+#
+#             update_sql = (
+#                 "UPDATE whsproductsputaway SET " +
+#                 ", ".join(update_parts) +
+#                 " WHERE ID=%s AND Reference=%s AND Waybill=%s AND PN=%s"
+#             )
+#             update_params.extend([tx_codigo_id, mov.reference.strip(), mov.waybill, mov.pn])
+#
+#             logger.debug(f"[SQL-UPDATE] {update_sql}")
+#             logger.debug(f"[SQL-PARAMS] {update_params}")
+#
+#             cursor.execute(update_sql, tuple(update_params))
+#             # ❌ commit removido aqui — commit único no final
+#
+#             mov.id = tx_codigo_id
+#
+#         # ----------------------------
+#         # INSERT (registro novo)
+#         # ----------------------------
+#         else:
+#             logger.info("[FLOW] Fluxo INSERT → nenhum registro encontrado (novo)")
+#             TipoEtiqueta = "F"
+#             UndeclaredSQty = quant_revisada_val
+#
+#             if IdUser_new == "":
+#                 IdUser_new = usuario_token + "," if usuario_token else ""
+#
+#             breakdown_val = quant_revisada_val if mov.avaria else 0.0
+#
+#             insert_sql = """
+#                 INSERT INTO whsproductsputaway
+#                 (PN, Description, Position, Qty, datecreate, operator_id,
+#                  Print, typeprint, RevisedQty, User_Id,
+#                  StandardQty, LPSQty, UndeclaredSQty, breakdownQty,
+#                  RevisedVolume, Reference, Waybill, DateProcessStart,
+#                  situationregistration, dateregistration)
+#                 VALUES
+#                 (%s,%s,%s,0,CURRENT_TIMESTAMP,%s,
+#                  'F','F',%s,%s,
+#                  %s,%s,%s,%s,
+#                  %s,%s,%s,CURRENT_TIMESTAMP,
+#                  'I',CURRENT_TIMESTAMP)
+#             """
+#
+#             logger.debug(f"[SQL-INSERT] {insert_sql}")
+#             logger.debug(f"[SQL-PARAMS] {mov.dict()}")
+#
+#             cursor.execute(insert_sql, (
+#                 mov.pn,
+#                 mov.descricao,
+#                 mov.posicao,
+#                 operador_id,
+#                 quant_revisada_val,
+#                 IdUser_new,
+#                 StandardQty,
+#                 LPSQty,
+#                 UndeclaredSQty,
+#                 breakdown_val,
+#                 MaxVolume,
+#                 mov.reference.strip(),  # remove espaços antes de inserir
+#                 mov.waybill.strip()  # remove espaços antes de inserir
+#             ))
+#
+#             mov.id = cursor.lastrowid
+#
+#         # ----------------------------
+#         # GRAVAR LOG — SEMPRE
+#         # ----------------------------
+#         logger.info("[FLOW] Gravando LOG (sempre executado após UPDATE/INSERT)")
+#
+#         I = 1 if MultiplaEtiqueta else 0
+#         F = 2 if MultiplaEtiqueta else 0
+#
+#         for cont in range(I, F + 1):
+#             if cont == 0:
+#                 typeprint_val = TipoEtiqueta
+#                 revisedqty_for_log = quant_revisada_val
+#             elif cont == 1:
+#                 typeprint_val = "N"
+#                 revisedqty_for_log = StandardQty
+#             else:
+#                 typeprint_val = "L"
+#                 revisedqty_for_log = LPSQty
+#
+#             if mov.avaria:
+#                 typeprint_val = "A"
+#
+#             user_id_log = None
+#             if usuario_token:
+#                 try:
+#                     user_id_log = int(usuario_token)
+#                 except:
+#                     user_id_log = usuario_token
+#
+#
+#
+#             insert_log_sql = """
+#                 INSERT INTO whsproductsputawaylog
+#                 (Id_whsprod, Reference, Waybill, PN, Description, Position, siccode,
+#                  Qty, operator_id, datecreate, Print, typeprint, User_Id,
+#                  RevisedQty, breakdownQty, RevisedVolume, releasedQty,
+#                  situationregistration, dateregistration)
+#                 VALUES
+#                 (%s,%s,%s,%s,%s,%s,%s,
+#                  %s,%s,CURRENT_TIMESTAMP,'F',%s,%s,
+#                  %s,%s,%s,%s,'I',CURRENT_TIMESTAMP)
+#             """
+#
+#             logger.debug(f"[SQL-INSERT-LOG] {insert_log_sql}")
+#             logger.debug(f"[SQL-PARAMS] cont={cont}")
+#
+#             cursor.execute(insert_log_sql, (
+#                 mov.id,
+#                 mov.reference.strip(),  # remove espaços extras
+#                 mov.waybill.strip(),
+#                 mov.pn.strip(),
+#                 mov.descricao.strip(),
+#                 mov.posicao,
+#                 mov.classe,
+#                 quant_revisada_val,
+#                 operador_id,
+#                 typeprint_val,
+#                 user_id_log,
+#                 revisedqty_for_log,
+#                 quant_revisada_val if mov.avaria else 0.0,
+#                 MaxVolume,
+#                 quant_revisada_val
+#             ))
+#
+#         # ✅ COMMIT ÚNICO NO FINAL
+#         conn.commit()
+#         logger.info(">>> [SUCESSO] movimento_putaway finalizado com sucesso")
+#         return {"status": "ok", "id": mov.id}
+#
+#     except Exception as e:
+#         logger.exception("[ERRO] Exceção geral na rotina movimento_putaway")
+#         try:
+#             conn.rollback()
+#         except:
+#             pass
+#         raise HTTPException(status_code=500, detail=str(e))
+#
+#     finally:
+#         logger.info("[FINALIZAÇÃO] Fechando cursor/conexão")
+#         try:
+#             cursor.close()
+#         except:
+#             pass
+#         try:
+#             conn.close()
+#         except:
+#             pass
 
 
 #====================================================
@@ -1179,3 +1781,286 @@ def import_whsaurora071(
         import traceback
         print("Erro na importação:", traceback.format_exc())
         raise HTTPException(status_code=500, detail=str(e))
+
+# ===================================================================================
+#                   Atualizar os dados da referência
+# ===================================================================================
+class AtualizaMovimento(BaseModel):
+    reference: str
+    waybill: Optional[str] = None
+    processlines: Optional[int] = None
+    aaf: Optional[str] = None
+
+@moviment_rp.post("/atualiza-movimento")
+def atualiza_movimento(
+    item: AtualizaMovimento,
+    db: Session = Depends(get_db)
+):
+    try:
+        conn = db.connection().connection
+        cursor = conn.cursor()
+
+        logging.info(
+            "Atualizando movimento - Reference: %s",
+            item.reference
+        )
+
+        # Referência é obrigatória
+        if not item.reference:
+            raise HTTPException(
+                status_code=400,
+                detail="O campo reference é obrigatório"
+            )
+
+        # Trata a data AAF
+        aaf = None
+
+        if item.aaf:
+            try:
+                aaf = datetime.strptime(
+                    item.aaf,
+                    "%d/%m/%Y %H:%M:%S"
+                ).strftime("%Y-%m-%d %H:%M:%S")
+
+            except ValueError:
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        f"Data AAF inválida: '{item.aaf}'. "
+                        "Formato esperado: DD/MM/YYYY HH:MM:SS"
+                    )
+                )
+
+        cursor.execute("""
+            UPDATE whsproductsputaway
+            SET
+                waybill      = %s,
+                processlines = %s,
+                aaf          = %s
+            WHERE reference = %s
+        """, (
+            item.waybill,
+            item.processlines,
+            aaf,
+            item.reference
+        ))
+
+        # Verifica se encontrou o registro
+        if cursor.rowcount == 0:
+            conn.rollback()
+            conn.close()
+
+            raise HTTPException(
+                status_code=404,
+                detail=f"Referência '{item.reference}' não encontrada"
+            )
+
+        conn.commit()
+        conn.close()
+
+        return {
+            "message": "Dados atualizados com sucesso",
+            "reference": item.reference
+        }
+
+    except HTTPException:
+        raise
+
+    except Exception as e:
+        print("Erro ao atualizar movimento:", e)
+        traceback.print_exc()
+
+        try:
+            conn.rollback()
+            conn.close()
+        except Exception:
+            pass
+
+        raise HTTPException(
+            status_code=400,
+            detail=str(e)
+        )
+# ===============================================================================================
+#
+# ======================================================================================
+#   PROCESSAMENTO DA TABELA whsaurora006
+# --------------------------------------------------------------------------------------
+
+# Definição do modelo recebido do Delphi
+class ReservationItem(BaseModel):
+    podate: Optional[str] = None
+    ponumber: Optional[str] = None
+    polinenumber: Optional[str] = None
+    itemcode: str
+    itemdescription: Optional[str] = None
+    sonumber: Optional[str] = None
+    solinenumber: Optional[str] = None
+    actionqty: Optional[str] = None
+    customername: Optional[str] = None
+    customerreference: Optional[str] = None
+
+
+class ReservationPayload(BaseModel):
+    reservations: List[ReservationItem]
+
+
+@moviment_rp.post("/aurora006/process")
+def processar_aurora006(
+    payload: ReservationPayload,
+    db: Session = Depends(get_db)
+):
+    conn = db.connection().connection
+    cursor = conn.cursor()
+
+    total = len(payload.reservations)
+
+    # 1. Aplica limpeza completa de dados antes da montagem das chaves e do insert
+    dados = [
+        (
+            convert_date(item.podate),
+            limpar_texto(item.ponumber),
+            limpar_texto(item.polinenumber),
+            limpar_texto(item.itemcode),
+            limpar_texto(item.itemdescription),
+            limpar_texto(item.sonumber),
+            limpar_texto(item.solinenumber),
+            converter_decimal(item.actionqty),
+            limpar_texto(item.customername),
+            limpar_texto(item.customerreference)
+        )
+        for item in payload.reservations
+    ]
+
+    # 2. Monta as chaves compostas sanitizadas (PO + Line + Item + SO + SOLine)
+    chaves_lote = [
+        (
+            d[1] or '', # ponumber
+            d[2] or '', # polinenumber
+            d[3] or '', # itemcode
+            d[5] or '', # sonumber
+            d[6] or ''  # solinenumber
+        )
+        for d in dados
+    ]
+
+    # 3. Consulta rápida no banco para mapear a contagem real de inserções vs atualizações
+    sql_existentes = """
+        SELECT 
+            COALESCE(ponumber, ''), 
+            COALESCE(polinenumber, ''), 
+            COALESCE(itemcode, ''),
+            COALESCE(sonumber, ''),
+            COALESCE(solinenumber, '')
+        FROM whsaurora006
+        WHERE (
+            COALESCE(ponumber, ''), 
+            COALESCE(polinenumber, ''), 
+            COALESCE(itemcode, ''),
+            COALESCE(sonumber, ''),
+            COALESCE(solinenumber, '')
+        ) IN %s
+    """
+
+    existentes_set = set()
+    if chaves_lote:
+        cursor.execute(sql_existentes, (tuple(chaves_lote),))
+        existentes_set = {(r[0], r[1], r[2], r[3], r[4]) for r in cursor.fetchall()}
+
+    atualizados = sum(1 for c in chaves_lote if c in existentes_set)
+    inseridos = total - atualizados
+
+    # 4. Executa o UPSERT em lote
+    sql_upsert = """
+        INSERT INTO whsaurora006
+        (
+            podate, ponumber, polinenumber, itemcode, itemdescription, 
+            sonumber, solinenumber, actionqty, customername, customerreference, 
+            situationregistration, dateregistration
+        )
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'I', NOW()) 
+        ON DUPLICATE KEY UPDATE 
+            podate = VALUES(podate), 
+            itemdescription = VALUES(itemdescription), 
+            actionqty = VALUES(actionqty), 
+            customername = VALUES(customername), 
+            customerreference = VALUES(customerreference), 
+            situationregistration = 'A', 
+            dateregistration = NOW();
+    """
+
+    try:
+        cursor.executemany(sql_upsert, dados)
+        conn.commit()
+
+    except Exception as e:
+        conn.rollback()
+        raise HTTPException(status_code=500, detail=f"Erro no processamento: {str(e)}")
+    finally:
+        cursor.close()
+
+    return {
+        "total_recebido": str(total),
+        "inseridos": str(inseridos),
+        "atualizados": str(atualizados),
+        "ignorados": "0"
+    }
+
+def converter_decimal(valor: Optional[str]) -> Optional[Decimal]:
+    if valor is None:
+        return None
+
+    valor_str = str(valor).strip()
+
+    # Se estiver vazio ou for string sem valor, grava NULL no MySQL
+    if not valor_str:
+        return None
+
+    try:
+        # Substitui vírgula decimal brasileira por ponto e remove espaços
+        valor_limpo = valor_str.replace(",", ".").replace(" ", "")
+        return Decimal(valor_limpo)
+    except Exception:
+        return None
+
+def limpar_texto(valor: Optional[str]) -> Optional[str]:
+    """Remove espaços nas extremidades e reduz múltiplos espaços internos a apenas um."""
+    if valor is None:
+        return None
+    texto = str(valor).strip()
+    if not texto:
+        return None
+    return re.sub(r'\s+', ' ', texto)
+
+
+def convert_date(valor: Optional[str]) -> Optional[str]:
+    if not valor:
+        return None
+
+    # Limpa espaços nas extremidades e quebras de linha
+    valor_limpo = str(valor).strip()
+    if not valor_limpo or valor_limpo.lower() in ["null", "none", "00/00/0000", "0000-00-00"]:
+        return None
+
+    # Formatos suportados (ISO e BR / com e sem hora)
+    formatos = [
+        "%Y-%m-%d %H:%M:%S",  # 2026-07-13 00:00:00
+        "%d/%m/%Y %H:%M:%S",  # 13/07/2026 00:00:00
+        "%d-%m-%Y %H:%M:%S",  # 13-07-2026 00:00:00
+        "%Y-%m-%d",  # 2026-07-13
+        "%d/%m/%Y",  # 13/07/2026
+        "%d-%m-%Y",  # 13-07-2026
+        "%Y/%m/%d",  # 2026/07/13
+    ]
+
+    # Trata caso a data venha no formato ISO T-separated (ex: 2026-07-13T00:00:00)
+    valor_limpo = valor_limpo.replace("T", " ")
+
+    for fmt in formatos:
+        try:
+            dt = datetime.strptime(valor_limpo, fmt)
+            # Retorna no formato padrao que o MySQL DATETIME aceita
+            return dt.strftime("%Y-%m-%d %H:%M:%S")
+        except ValueError:
+            continue
+
+    return None

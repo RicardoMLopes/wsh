@@ -1,0 +1,1231 @@
+{% extends "base.html" %}
+
+{% block title %}
+Gestão de Inventário
+{% endblock %}
+
+{% block breadcrumb %}
+Inventário / Gestão de Inventário
+{% endblock %}
+
+{% block extra_css %}
+<style>
+    .opcoes-tipo-atualizacao {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+        gap: 12px;
+        margin: 14px 0;
+    }
+    .opcao-tipo-atualizacao {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 13px 15px;
+        border: 1px solid #d1d5db;
+        border-radius: 10px;
+        background: #fff;
+        cursor: pointer;
+    }
+    .opcao-tipo-atualizacao:has(input:checked) {
+        border-color: #0d9488;
+        background: #f0fdfa;
+    }
+    .opcao-tipo-atualizacao input {
+        width: 18px;
+        height: 18px;
+        accent-color: #0d9488;
+        flex-shrink: 0;
+    }
+    .opcao-tipo-atualizacao span {
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+    }
+    .opcao-tipo-atualizacao small {
+        color: #64748b;
+        overflow-wrap: anywhere;
+    }
+</style>
+
+
+<link rel="stylesheet"
+      href="{{ url_for('static', path='css/inventario.css') }}?v=11">
+
+{% endblock %}
+
+
+{% block content %}
+
+<div class="container">
+
+    <!-- CABEÇALHO -->
+
+    <header class="header">
+
+        <div class="header-content">
+
+            <div class="header-icon">
+                📦
+            </div>
+
+            <div>
+                <h1>Gestão de Inventário</h1>
+
+                <p>
+                    Gerenciamento, importação e atualização
+                    dos dados do inventário.
+                </p>
+            </div>
+
+        </div>
+
+    </header>
+
+
+    <main>
+
+        <!-- NAVEGAÇÃO DAS ABAS -->
+
+        <section class="tabs-container">
+
+            <div class="tabs-navigation">
+
+                <button
+                    type="button"
+                    class="tab-button active"
+                    data-tab="importacao"
+                    id="tabImportacao"
+                    aria-selected="true"
+                >
+
+                    <span class="tab-icon">📥</span>
+
+                    <span class="tab-text">
+                        <strong>Importação inicial</strong>
+                        <small>Carga original do inventário</small>
+                    </span>
+
+                </button>
+
+
+                <button
+                    type="button"
+                    class="tab-button"
+                    data-tab="atualizacao"
+                    id="tabAtualizacao"
+                    aria-selected="false"
+                >
+
+                    <span class="tab-icon">🔄</span>
+
+                    <span class="tab-text">
+                        <strong>Atualizar inventário</strong>
+                        <small>Atualização das contagens</small>
+                    </span>
+
+                </button>
+
+                <button
+                    type="button"
+                    class="tab-button"
+                    data-tab="picking"
+                    id="tabPicking"
+                    aria-selected="false"
+                >
+
+                    <span class="tab-icon">🚨</span>
+
+                    <span class="tab-text">
+                        <strong>Atualização por planilha</strong>
+                        <small>Retira, sobrante, emergencial e fiscal</small>
+                    </span>
+
+                </button>
+
+            </div>
+
+
+            <!-- =================================================
+                 ABA 1 - IMPORTAÇÃO INICIAL
+            ================================================== -->
+
+            <div
+                class="tab-content active"
+                id="conteudoImportacao"
+            >
+
+                <div class="section-heading">
+
+                    <div>
+                        <span class="section-label label-blue">
+                            IMPORTAÇÃO INICIAL
+                        </span>
+
+                        <h2>Importar inventário</h2>
+
+                        <p>
+                            Carregue a planilha original para inserir
+                            os dados do inventário no banco de dados.
+                        </p>
+                    </div>
+
+                    <div class="section-icon icon-blue">
+                        📊
+                    </div>
+
+                </div>
+
+
+                <!-- UPLOAD -->
+
+                <section class="card upload-card">
+
+                    <div class="upload-area">
+
+                        <div class="upload-icon">📄</div>
+
+                        <h3>Selecione a planilha original</h3>
+
+                        <p>
+                            Escolha o arquivo Excel contendo os dados
+                            completos do inventário.
+                        </p>
+
+                        <input
+                            type="file"
+                            id="arquivo"
+                            accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                            hidden
+                        >
+
+                        <label for="arquivo" class="btn-upload">
+                            Selecionar arquivo
+                        </label>
+
+                        <div id="nomeArquivo" class="nome-arquivo">
+                            Nenhum arquivo selecionado
+                        </div>
+
+                    </div>
+
+
+                    <div class="acoes">
+
+                        <button
+                            type="button"
+                            class="btn-primary"
+                            id="btnAnalisar"
+                            disabled
+                        >
+                            🔍 Analisar planilha
+                        </button>
+
+                    </div>
+
+                </section>
+
+
+                <!-- RESULTADO DA ANÁLISE -->
+
+                <section
+                    class="card resultado"
+                    id="areaResultado"
+                    hidden
+                >
+
+                    <div class="card-header">
+
+                        <div>
+                            <h3>Resultado da análise</h3>
+
+                            <p>
+                                Confira os dados encontrados antes
+                                de realizar a importação.
+                            </p>
+                        </div>
+
+                        <span
+                            id="statusAnalise"
+                            class="status-badge"
+                        >
+                            Aguardando análise
+                        </span>
+
+                    </div>
+
+
+                    <!-- INDICADORES -->
+
+                    <div class="indicadores">
+
+                        <div class="indicador">
+                            <span>Registros encontrados</span>
+                            <strong id="totalRegistros">0</strong>
+                        </div>
+
+                        <div class="indicador">
+                            <span>Registros válidos</span>
+                            <strong id="totalValidos">0</strong>
+                        </div>
+
+                        <div class="indicador">
+                            <span>Registros com erro</span>
+                            <strong id="totalErros">0</strong>
+                        </div>
+
+                        <div class="indicador">
+                            <span>Registros duplicados</span>
+                            <strong id="totalDuplicados">0</strong>
+                        </div>
+
+                    </div>
+
+
+                    <!-- PRÉVIA -->
+
+                    <!-- PRÉVIA DOS REGISTROS -->
+
+                    <div
+                        class="detalhes-analise"
+                        id="areaRegistrosIdentificadosPicking"
+                        hidden
+                    >
+
+                        <div class="card-header">
+
+                            <div>
+                                <h3>Prévia dos registros</h3>
+
+                                <p>
+                                    Confira os dados extraídos da planilha.
+                                </p>
+                            </div>
+
+                            <span
+                                id="totalPrevia"
+                                class="status-badge"
+                            >
+                                0 registros
+                            </span>
+
+                        </div>
+
+                        <div class="tabela-container">
+
+                            <table>
+
+                                <thead>
+                                    <tr>
+                                        <th>PN</th>
+                                        <th>Position</th>
+                                        <th>Description</th>
+                                        <th>Valor unitário</th>
+                                    </tr>
+                                </thead>
+
+                                <tbody id="listaPrevia"></tbody>
+
+                            </table>
+
+                        </div>
+
+                        <p class="info-previa">
+                            Exibindo os primeiros 20 registros da planilha.
+                        </p>
+
+                    </div>
+
+
+                    <!-- MENSAGEM -->
+
+                    <div
+                        id="mensagemAnalise"
+                        class="mensagem"
+                        hidden
+                    ></div>
+
+
+                    <!-- ERROS -->
+
+                    <div
+                        id="areaErros"
+                        class="detalhes-analise"
+                        hidden
+                    >
+
+                        <h3>Inconsistências encontradas</h3>
+
+                        <div class="tabela-container">
+
+                            <table>
+
+                                <thead>
+                                    <tr>
+                                        <th>Linha Excel</th>
+                                        <th>Campo</th>
+                                        <th>Valor encontrado</th>
+                                        <th>Problema</th>
+                                    </tr>
+                                </thead>
+
+                                <tbody id="listaErros"></tbody>
+
+                            </table>
+
+                        </div>
+
+                    </div>
+
+
+                    <!-- DUPLICIDADES -->
+
+                    <div
+                        id="areaDuplicados"
+                        class="detalhes-analise"
+                        hidden
+                    >
+
+                        <h3>Registros duplicados</h3>
+
+                        <div class="tabela-container">
+
+                            <table>
+
+                                <thead>
+                                    <tr>
+                                        <th>PN</th>
+                                        <th>Position</th>
+                                        <th>Primeira linha</th>
+                                        <th>Linha duplicada</th>
+                                    </tr>
+                                </thead>
+
+                                <tbody id="listaDuplicados"></tbody>
+
+                            </table>
+
+                        </div>
+
+                    </div>
+
+
+                    <!-- CONFIRMAÇÃO DA IMPORTAÇÃO -->
+
+                    <div
+                        class="importacao-area"
+                        id="areaImportacao"
+                        hidden
+                    >
+
+                        <div>
+                            <h3>Planilha aprovada</h3>
+
+                            <p>
+                                A validação foi concluída sem inconsistências.
+                                Os dados estão prontos para importação.
+                            </p>
+                        </div>
+
+                        <button
+                            type="button"
+                            class="btn-primary"
+                            id="btnImportar"
+                            disabled
+                        >
+                            📥 Importar para o banco de dados
+                        </button>
+
+                    </div>
+
+                </section>
+
+            </div>
+
+
+            <!-- =================================================
+                 ABA 2 - ATUALIZAÇÃO
+            ================================================== -->
+
+            <div  class="tab-content" id="conteudoAtualizacao"  hidden>
+
+                <div class="section-heading">
+
+                    <div>
+                        <span class="section-label label-green">
+                            ATUALIZAÇÃO DE DADOS
+                        </span>
+
+                        <h2>Atualizar inventário</h2>
+
+                        <p>
+                            Atualize as contagens dos registros
+                            que já existem no banco de dados.
+                        </p>
+                    </div>
+
+                    <div class="section-icon icon-green">
+                        🔄
+                    </div>
+
+                </div>
+
+
+                <!-- INFORMAÇÕES -->
+
+                <div class="info-atualizacao">
+
+                    <div class="info-atualizacao-icon">
+                        ℹ️
+                    </div>
+
+                    <div class="info-atualizacao-conteudo">
+
+                        <strong>Campos que serão atualizados</strong>
+
+                        <div class="campos-atualizacao">
+
+                            <span>Contagem 1</span>
+                            <span>Contagem 2</span>
+                            <span>Contagem 3</span>
+
+                        </div>
+
+                        <p>
+                            Os registros serão identificados pelo PN e Position.
+                            Os demais dados do inventário serão preservados.
+                        </p>
+
+                    </div>
+
+                </div>
+
+
+                <!-- UPLOAD -->
+
+                <section class="card upload-card">
+
+                    <div class="upload-area">
+
+                        <div class="upload-icon">📋</div>
+
+                        <h3>Selecione a planilha de atualização</h3>
+
+                        <p>
+                            Escolha o arquivo Excel contendo
+                            as novas contagens.
+                        </p>
+
+                        <input
+                            type="file"
+                            id="arquivoAtualizacao"
+                            accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                            hidden
+                        >
+
+                        <label
+                            for="arquivoAtualizacao"
+                            class="btn-upload btn-upload-green"
+                        >
+                            Selecionar arquivo
+                        </label>
+
+                        <div
+                            id="nomeArquivoAtualizacao"
+                            class="nome-arquivo"
+                        >
+                            Nenhum arquivo selecionado
+                        </div>
+
+                    </div>
+
+
+                    <div class="acoes">
+
+                        <button
+                            type="button"
+                            class="btn-primary btn-green"
+                            id="btnAnalisarAtualizacao"
+                            disabled
+                        >
+                            🔍 Analisar atualização
+                        </button>
+
+                    </div>
+
+                </section>
+
+
+                <!-- RESULTADO -->
+
+                <section
+                    id="resultadoAtualizacao"
+                    class="card resultado"
+                    hidden
+                >
+
+                    <div class="card-header">
+
+                        <div>
+                            <h3>Resultado da análise</h3>
+
+                            <p>
+                                Confira os registros antes de atualizar.
+                            </p>
+                        </div>
+
+                        <span
+                            id="statusAnaliseAtualizacao"
+                            class="status-badge"
+                        >
+                            Aguardando análise
+                        </span>
+
+                    </div>
+
+
+                    <!-- INDICADORES -->
+
+                    <div class="indicadores">
+
+                        <div class="indicador">
+                            <span>Registros encontrados</span>
+                            <strong id="totalRegistrosAtualizacao">0</strong>
+                        </div>
+
+                        <div class="indicador">
+                            <span>Registros válidos</span>
+                            <strong id="totalValidosAtualizacao">0</strong>
+                        </div>
+
+                        <div class="indicador">
+                            <span>Registros com erro</span>
+                            <strong id="totalErrosAtualizacao">0</strong>
+                        </div>
+
+                    </div>
+
+
+                    <!-- MENSAGEM -->
+
+                    <div
+                        id="mensagemAnaliseAtualizacao"
+                        class="mensagem"
+                        hidden
+                    ></div>
+
+
+                    <!-- CONFIRMAÇÃO -->
+
+                    <div
+                        id="areaConfirmarAtualizacao"
+                        class="importacao-area"
+                        hidden
+                    >
+
+                        <div>
+                            <h3>Planilha aprovada</h3>
+
+                            <p>
+                                Os registros foram validados e estão
+                                prontos para atualização.
+                            </p>
+                        </div>
+
+                        <button
+                            type="button"
+                            class="btn-primary btn-green"
+                            id="btnAtualizarInventario"
+                            disabled
+                        >
+                            🔄 Atualizar inventário
+                        </button>
+
+                    </div>
+
+                </section>
+
+
+                <!-- LOADING -->
+
+                <div
+                    id="loadingAtualizacao"
+                    class="loading"
+                    hidden
+                >
+
+                    <div class="spinner"></div>
+
+                    <p id="textoLoadingAtualizacao">
+                        Processando...
+                    </p>
+
+                </div>
+
+
+                <!-- MENSAGEM FINAL -->
+
+                <div
+                    id="mensagemFinalAtualizacao"
+                    class="mensagem-geral"
+                    hidden
+                ></div>
+
+            </div>
+
+            <!-- =================================================
+                 ABA 3 - PICKING EMERGENCIAL
+            ================================================== -->
+
+            <div
+                class="tab-content"
+                id="conteudoPicking"
+                hidden
+            >
+
+                <!-- CABEÇALHO -->
+
+                <div class="section-heading">
+
+                    <div>
+
+                        <span class="section-label label-orange">
+                            ATUALIZAÇÃO POR TIPO
+                        </span>
+
+                        <h2>Atualização de inventário por tipo</h2>
+
+                        <p>
+                            Selecione o tipo de atualização e envie a planilha Excel
+                            correspondente. A estrutura das quatro planilhas é a mesma.
+                        </p>
+
+                    </div>
+
+                    <div class="section-icon"
+                         style="background: #fff7ed; color: #ea580c;">
+                        🚨
+                    </div>
+
+                </div>
+
+
+                <!-- INFORMAÇÕES -->
+
+                <div class="info-atualizacao"
+                     style="border-left-color: #ea580c;">
+
+                    <div class="info-atualizacao-icon">
+                        ℹ️
+                    </div>
+
+                    <div class="info-atualizacao-conteudo">
+
+                        <strong>Selecione qual informação deseja atualizar</strong>
+
+                        <div class="opcoes-tipo-atualizacao">
+
+                            <label class="opcao-tipo-atualizacao">
+                                <input type="radio" name="tipoAtualizacaoPicking" value="retira">
+                                <span><strong>Retira</strong><small>just_retira</small></span>
+                            </label>
+
+                            <label class="opcao-tipo-atualizacao">
+                                <input type="radio" name="tipoAtualizacaoPicking" value="sobrante">
+                                <span><strong>Sobrante / Reclamação de cliente</strong><small>sobrante_reclamacao_cliente</small></span>
+                            </label>
+
+                            <label class="opcao-tipo-atualizacao">
+                                <input type="radio" name="tipoAtualizacaoPicking" value="emergencial">
+                                <span><strong>Picking emergencial</strong><small>just_emergencial</small></span>
+                            </label>
+
+                            <label class="opcao-tipo-atualizacao">
+                                <input type="radio" name="tipoAtualizacaoPicking" value="fiscal">
+                                <span><strong>Fiscal sem GRN</strong><small>just_fiscal_sem_grn1</small></span>
+                            </label>
+
+                        </div>
+
+                        <p>
+                            A planilha deve conter as colunas PN e Quantidade.
+                            Os registros serão identificados pelo PN, quantidades de PNs repetidos
+                            serão agrupadas e somente o campo selecionado será atualizado.
+                        </p>
+
+                    </div>
+
+                </div>
+
+
+                <!-- UPLOAD -->
+
+                <section class="card upload-card">
+
+                    <div class="upload-area">
+
+                        <div class="upload-icon">📋</div>
+
+                        <h3>Selecione a planilha de atualização</h3>
+
+                        <p>
+                            Escolha o arquivo Excel contendo as colunas PN e Quantidade.
+                        </p>
+
+                        <input
+                            type="file"
+                            id="arquivoPickingEmergencial"
+                            accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                            hidden
+                        >
+
+                        <label
+                            for="arquivoPickingEmergencial"
+                            class="btn-upload"
+                            style="background: #ea580c;"
+                        >
+                            Selecionar arquivo
+                        </label>
+
+                        <div
+                            id="nomeArquivoPickingEmergencial"
+                            class="nome-arquivo"
+                        >
+                            Nenhum arquivo selecionado
+                        </div>
+
+                    </div>
+
+
+                    <div class="acoes">
+
+                        <button
+                            type="button"
+                            class="btn-primary"
+                            id="btnAnalisarPickingEmergencial"
+                            disabled
+                            style="background: #ea580c;"
+                        >
+                            🔍 Analisar planilha
+                        </button>
+
+                    </div>
+
+                </section>
+
+
+                <!-- RESULTADO DA ANÁLISE -->
+
+                <section
+                    id="resultadoPickingEmergencial"
+                    class="card resultado"
+                    hidden
+                >
+
+                    <div class="card-header">
+
+                        <div>
+
+                            <h3>Resultado da análise</h3>
+
+                            <p>
+                                Confira as quantidades e os PNs encontrados
+                                antes de atualizar o inventário.
+                            </p>
+
+                        </div>
+
+                        <span
+                            id="statusAnalisePickingEmergencial"
+                            class="status-badge"
+                        >
+                            Aguardando análise
+                        </span>
+
+                    </div>
+
+
+                    <!-- INDICADORES -->
+
+                    <div class="indicadores">
+
+                        <div class="indicador">
+
+                            <span>Registros encontrados</span>
+
+                            <strong id="totalRegistrosPickingEmergencial">
+                                0
+                            </strong>
+
+                        </div>
+
+
+                        <div class="indicador">
+
+                            <span>PNs identificados</span>
+
+                            <strong id="totalPNsPickingEmergencial">
+                                0
+                            </strong>
+
+                        </div>
+
+
+                        <div class="indicador">
+
+                            <span>Registros com erro</span>
+
+                            <strong id="totalErrosPickingEmergencial">
+                                0
+                            </strong>
+
+                        </div>
+
+
+                        <div class="indicador">
+
+                            <span>PNs não encontrados</span>
+
+                            <strong id="totalNaoEncontradosPickingEmergencial">
+                                0
+                            </strong>
+
+                        </div>
+
+
+                        <div class="indicador">
+
+                            <span>PNs com múltiplas posições</span>
+
+                            <strong id="totalMultiplasPosicoesPickingEmergencial">
+                                0
+                            </strong>
+
+                        </div>
+
+                    </div>
+
+
+                    <!-- MENSAGEM DA ANÁLISE -->
+
+                    <div
+                        id="mensagemAnalisePickingEmergencial"
+                        class="mensagem"
+                        hidden
+                    ></div>
+
+
+                    <!-- PRÉVIA DOS REGISTROS -->
+
+                    <div class="detalhes-analise">
+
+                        <div class="card-header">
+
+                            <div>
+
+                                <h3>Registros identificados</h3>
+
+                                <p>
+                                    Quantidades agrupadas por PN e quantidade
+                                    de posições encontradas no inventário.
+                                </p>
+
+                            </div>
+
+                        </div>
+
+
+                        <div class="tabela-container">
+
+                            <table>
+
+                                <thead>
+
+                                    <tr>
+                                        <th>PN</th>
+                                        <th>Quantidade</th>
+                                        <th>Posições encontradas</th>
+                                    </tr>
+
+                                </thead>
+
+                                <tbody id="tabelaRegistrosPickingEmergencial"></tbody>
+
+                            </table>
+
+                        </div>
+
+                    </div>
+
+
+                    <!-- PNS NÃO ENCONTRADOS -->
+
+                    <div class="detalhes-analise">
+
+                        <div class="card-header">
+
+                            <div>
+
+                                <h3>PNs não encontrados</h3>
+
+                                <p>
+                                    Produtos da planilha que não possuem
+                                    correspondência no inventário.
+                                </p>
+
+                            </div>
+
+                        </div>
+
+
+                        <div class="tabela-container">
+
+                            <table>
+
+                                <thead>
+
+                                    <tr>
+                                        <th>PN</th>
+                                    </tr>
+
+                                </thead>
+
+                                <tbody id="tabelaNaoEncontradosPickingEmergencial"></tbody>
+
+                            </table>
+
+                        </div>
+
+                    </div>
+
+
+                    <!-- PNS COM MULTIPLAS POSICOES -->
+
+                    <div class="detalhes-analise">
+
+                        <div class="card-header">
+
+                            <div>
+
+                                <h3>PNs com múltiplas posições</h3>
+
+                                <p>
+                                    Produtos encontrados em mais de uma posição
+                                    no inventário.
+                                </p>
+
+                            </div>
+
+                        </div>
+
+
+                        <div class="tabela-container">
+
+                            <table>
+
+                                <thead>
+
+                                    <tr>
+                                        <th>PN</th>
+                                        <th>Posições encontradas</th>
+                                        <th>Quantidade agrupada</th>
+                                    </tr>
+
+                                </thead>
+
+                                <tbody id="tabelaMultiplasPosicoesPickingEmergencial"></tbody>
+
+                            </table>
+
+                        </div>
+
+                        <p class="info-previa">
+                            A atualização será aplicada a todas as posições
+                            encontradas para o mesmo PN.
+                        </p>
+
+                    </div>
+
+
+                    <!-- CONFIRMAÇÃO -->
+
+                    <div
+                        id="areaConfirmarPickingEmergencial"
+                        class="importacao-area"
+                        hidden
+                    >
+
+                        <div>
+
+                            <h3>Planilha aprovada</h3>
+
+                            <p>
+                                A análise foi concluída sem erros.
+                                Os dados estão prontos para atualização.
+                            </p>
+
+                        </div>
+
+                        <button
+                            type="button"
+                            class="btn-primary"
+                            id="btnAtualizarPickingEmergencial"
+                            disabled
+                            style="background: #ea580c;"
+                        >
+                            🔄 Atualizar campo selecionado
+                        </button>
+
+                    </div>
+
+                </section>
+
+
+                <!-- LOADING -->
+
+                <div
+                    id="loadingPickingEmergencial"
+                    class="loading"
+                    hidden
+                >
+
+                    <div class="spinner"></div>
+
+                    <p id="textoLoadingPickingEmergencial">
+                        Processando...
+                    </p>
+
+                </div>
+
+
+                <!-- MENSAGEM FINAL -->
+
+                <div
+                    id="mensagemFinalPickingEmergencial"
+                    class="mensagem-geral"
+                    hidden
+                ></div>
+
+            </div>
+
+        </section>
+
+
+        <!-- LOADING DA IMPORTAÇÃO -->
+
+        <div
+            id="areaLoading"
+            class="loading"
+            hidden
+        >
+
+            <div class="spinner"></div>
+
+            <p id="textoLoading">
+                Processando...
+            </p>
+
+        </div>
+
+
+        <!-- MENSAGEM GERAL -->
+
+        <div
+            id="mensagemGeral"
+            class="mensagem-geral"
+            hidden
+        ></div>
+
+    </main>
+
+</div>
+
+{% endblock %}
+
+
+{% block extra_js %}
+
+<script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+
+<!-- NOTIFICAÇÕES DO INVENTÁRIO -->
+<script src="{{ url_for('static', path='js/sweetalert.js') }}?v=1"></script>
+
+<!-- IMPORTAÇÃO -->
+<script src="{{ url_for('static', path='js/inventario.js') }}?v=12"></script>
+
+<!-- ATUALIZAÇÃO INVENTARIO -->
+<script src="{{ url_for('static', path='js/inventario_atualizar.js') }}?v=1"></script>
+
+<!-- ATUALIZAÇÃO POR TIPO -->
+<script src="{{ url_for('static', path='js/executar_atualizacao.js') }}?v=5"></script>
+
+
+<!-- CONTROLE DAS ABAS -->
+
+<script>
+
+document.addEventListener("DOMContentLoaded", function () {
+
+    const botoes = document.querySelectorAll(".tab-button");
+
+    const conteudos = {
+
+        importacao: document.getElementById("conteudoImportacao"),
+
+        atualizacao: document.getElementById("conteudoAtualizacao"),
+
+        picking: document.getElementById("conteudoPicking")
+
+    };
+
+
+    function selecionarAba(nomeAba) {
+
+        botoes.forEach(botao => {
+
+            const ativo = botao.dataset.tab === nomeAba;
+
+            botao.classList.toggle("active", ativo);
+
+            botao.setAttribute(
+                "aria-selected",
+                ativo ? "true" : "false"
+            );
+
+        });
+
+
+        Object.entries(conteudos).forEach(([nome, conteudo]) => {
+
+            const ativo = nome === nomeAba;
+
+            conteudo.hidden = !ativo;
+
+            conteudo.classList.toggle("active", ativo);
+
+        });
+
+    }
+
+
+    botoes.forEach(botao => {
+
+        botao.addEventListener("click", function () {
+
+            selecionarAba(this.dataset.tab);
+
+        });
+
+    });
+
+
+    const params = new URLSearchParams(window.location.search);
+
+    const abaInicial = params.get("aba") || "importacao";
+
+    selecionarAba(abaInicial);
+
+});
+
+</script>
+
+{% endblock %}

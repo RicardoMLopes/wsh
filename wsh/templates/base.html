@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>{% block title %}Sistema de Gestão{% endblock %}</title>
+
+    <link rel="stylesheet" href="{{ url_for('static', path='css/base.css') }}?v=1">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+
+    {% block extra_css %}{% endblock %}
+</head>
+
+<body>
+
+<div class="app-container" id="appContainer">
+
+    <!-- =========================================
+         MENU LATERAL
+    ========================================== -->
+
+    <aside class="sidebar" id="sidebar">
+
+        <!-- LOGO -->
+
+        <div class="sidebar-header">
+            <div class="sidebar-logo">
+                <i class="fa-solid fa-boxes-stacked"></i>
+            </div>
+
+            <div class="sidebar-brand">
+                <a href="/" title="Voltar para a página inicial" style="text-decoration: none;">
+                <strong style="font-size: 32px;">
+                    <span style="color: #FFC107;">A</span><span style="color: #28A745;">E</span>
+                </strong>
+            </div>
+        </div>
+
+
+        <!-- NAVEGAÇÃO -->
+
+        <nav class="sidebar-navigation">
+            <span class="menu-section-title"> PRINCIPAL</span>
+
+            <a href="/inventario/importacao"
+               class="menu-item {% if active_page|default('') == 'inventario' %}active{% endif %}"
+               title="Inventário">
+
+                <span class="menu-icon">📦</span>
+                <span class="menu-label">
+                    Inventário
+                </span>
+            </a>
+
+
+            <a href="/inventario/resultados"
+               class="menu-item {% if active_page|default('') == 'resultados' %}active{% endif %}"
+               title="Resultados">
+
+                <span class="menu-icon">📊</span>
+
+                <span class="menu-label">
+                    Resultados
+                </span>
+
+            </a>
+
+
+            <span class="menu-section-title">
+                GESTÃO
+            </span>
+
+
+            <a href="#"
+               class="menu-item disabled"
+               title="Relatórios">
+
+                <span class="menu-icon">📈</span>
+
+                <span class="menu-label">
+                    Relatórios
+                </span>
+
+                <span class="menu-badge">Em breve</span>
+
+            </a>
+
+
+            <a href="#"
+               class="menu-item disabled"
+               title="Configurações">
+
+                <span class="menu-icon">⚙️</span>
+
+                <span class="menu-label">
+                    Configurações
+                </span>
+
+            </a>
+
+        </nav>
+
+
+        <!-- RODAPÉ DO MENU -->
+
+        <div class="sidebar-footer">
+
+            <div class="sidebar-user-icon">
+                👤
+            </div>
+
+            <div class="sidebar-user-info">
+                <strong>Usuário</strong>
+                <small>Sistema de gestão</small>
+            </div>
+
+        </div>
+
+    </aside>
+
+
+    <!-- SOBREPOSIÇÃO PARA MOBILE -->
+
+    <div class="sidebar-overlay" id="sidebarOverlay"></div>
+
+
+    <!-- =========================================
+         ÁREA PRINCIPAL
+    ========================================== -->
+
+    <div class="main-wrapper">
+
+        <!-- CABEÇALHO -->
+
+        <header class="topbar">
+
+            <div class="topbar-left">
+
+                <button
+                    type="button"
+                    class="menu-toggle"
+                    id="menuToggle"
+                    aria-label="Recolher ou expandir menu"
+                    aria-expanded="true"
+                >
+                    ☰
+                </button>
+
+                <div class="breadcrumb">
+
+                    <span class="breadcrumb-home">
+                        Sistema
+                    </span>
+
+                    <span class="breadcrumb-separator">
+                        /
+                    </span>
+
+                    <strong>
+                        {% block breadcrumb %}
+                            Painel
+                        {% endblock %}
+                    </strong>
+
+                </div>
+
+            </div>
+
+
+            <div class="topbar-right">
+
+                <div class="system-status">
+
+                    <span class="status-indicator"></span>
+
+                    <span>Sistema online</span>
+
+                </div>
+
+                <div class="topbar-profile">
+                    👤
+                </div>
+
+            </div>
+
+        </header>
+
+
+        <!-- CONTEÚDO DA TELA -->
+
+        <main class="main-content">
+
+            <div class="page-container">
+
+                {% block content %}{% endblock %}
+
+            </div>
+
+        </main>
+
+
+        <!-- RODAPÉ -->
+
+        <footer class="main-footer">
+
+            <span>
+                AE - Sistema de Gestão
+            </span>
+
+            <span>
+                © {{ ano_atual|default('2026') }} Todos os direitos reservados.
+            </span>
+
+        </footer>
+
+    </div>
+
+</div>
+
+
+<!-- =========================================
+     JAVASCRIPT GLOBAL
+========================================== -->
+
+<script>
+
+document.addEventListener("DOMContentLoaded", function () {
+
+    const appContainer = document.getElementById("appContainer");
+    const menuToggle = document.getElementById("menuToggle");
+    const sidebarOverlay = document.getElementById("sidebarOverlay");
+
+    const mobileWidth = 768;
+
+    function abrirMenuMobile() {
+        appContainer.classList.add("mobile-menu-open");
+        menuToggle.setAttribute("aria-expanded", "true");
+    }
+
+    function fecharMenuMobile() {
+        appContainer.classList.remove("mobile-menu-open");
+        menuToggle.setAttribute("aria-expanded", "false");
+    }
+
+    menuToggle.addEventListener("click", function () {
+
+        if (window.innerWidth <= mobileWidth) {
+
+            if (appContainer.classList.contains("mobile-menu-open")) {
+                fecharMenuMobile();
+            } else {
+                abrirMenuMobile();
+            }
+
+        } else {
+
+            appContainer.classList.toggle("sidebar-collapsed");
+
+            const expandido =
+                !appContainer.classList.contains("sidebar-collapsed");
+
+            menuToggle.setAttribute(
+                "aria-expanded",
+                expandido ? "true" : "false"
+            );
+
+        }
+
+    });
+
+    sidebarOverlay.addEventListener("click", fecharMenuMobile);
+
+    window.addEventListener("resize", function () {
+
+        if (window.innerWidth > mobileWidth) {
+            fecharMenuMobile();
+        }
+
+    });
+
+});
+
+</script>
+
+
+<!-- JAVASCRIPTS ESPECÍFICOS DA TELA -->
+
+{% block extra_js %}{% endblock %}
+
+</body>
+</html>
