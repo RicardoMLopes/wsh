@@ -124,6 +124,7 @@ app.include_router(putway_rp, prefix="", tags=["finish process"])
 app.include_router(cancelputway_rp, prefix="", tags=["cancel putway"])
 app.include_router(api_rp, prefix="", tags=["api"])
 app.include_router(inventario_rp, prefix="/inventario", tags=["Inventário"])
+app.include_router(printer_rp, prefix="", tags=["printer"])
 
 @app.get("/")
 def home(request: Request):
